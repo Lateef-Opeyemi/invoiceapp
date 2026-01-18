@@ -1,282 +1,353 @@
 import React, { useState, useEffect, useContext } from "react";
-import { FaTrashAlt, FaShareAlt } from "react-icons/fa";
-import Footer from "./footer";
+import { FaTrashAlt } from "react-icons/fa";
 import { AuthContext } from "../context/auth";
+import Footer from "./footer";
 
-export default function InvoiceApp() {
+export default function Invoice() {
   const { user } = useContext(AuthContext);
   const storageKey = `invoices_${user.phone}`;
 
   const [customer, setCustomer] = useState("");
   const [description, setDescription] = useState("");
-  const [items, setItems] = useState([{ name: "", qty: 1, price: 0 }]);
-  const [tax, setTax] = useState(0);
+  const [items, setItems] = useState([{ name: "", qty: "", price: "" }]);
+  const [tax, setTax] = useState("");
+  const [amountPaid, setAmountPaid] = useState("");
+  const [payments, setPayments] = useState([]);
+  const [editingId, setEditingId] = useState(null);
   const [invoices, setInvoices] = useState([]);
-  const [viewInvoiceId, setViewInvoiceId] = useState(null);
+  const [viewId, setViewId] = useState(null);
 
-  /* load permanent invoices */
+ 
   useEffect(() => {
-    const savedInvoices = JSON.parse(localStorage.getItem(storageKey)) || [];
-    setInvoices(savedInvoices);
+    const saved = JSON.parse(localStorage.getItem(storageKey)) || [];
+    setInvoices(saved);
   }, [storageKey]);
 
-  const handleItemChange = (index, field, value) => {
-    const newItems = [...items];
-    newItems[index][field] = field === "name" ? value : Number(value);
-    setItems(newItems);
+  /* calculation */
+  const subtotal = items.reduce(
+    (s, i) => s + (Number(i.qty) || 0) * (Number(i.price) || 0),
+    0
+  );
+  const total = subtotal + (Number(tax) || 0);
+  const totalPaid = payments.reduce(
+    (s, p) => s + Number(p.amount || 0),
+    0
+  );
+  const balance = total - totalPaid - (Number(amountPaid) || 0);
+
+  /*item */
+  const handleItemChange = (i, field, value) => {
+    const updated = [...items];
+    updated[i][field] = value;
+    setItems(updated);
   };
 
   const addItem = () =>
-    setItems([...items, { name: "", qty: 1, price: 0 }]);
+    setItems([...items, { name: "", qty: "", price: "" }]);
 
-  const removeItem = (index) =>
-    setItems(items.filter((_, i) => i !== index));
+  const removeItem = (i) =>
+    setItems(items.filter((_, idx) => idx !== i));
 
-  const subtotal = items.reduce(
-    (sum, item) => sum + Number(item.qty) * Number(item.price),
-    0
-  );
+  /* payment */
+  const removePayment = (id) =>
+    setPayments(payments.filter((p) => p.id !== id));
 
-  const total = subtotal + Number(tax);
+  /* save*/
+  const saveInvoice = () => {
+    if (!customer) return alert("Customer name required");
 
-  /* save as image */
-  const handleSaveInvoice = () => {
-    if (!customer.trim()) {
-      alert("Please enter customer name");
-      return;
-    }
+    const newPayments =
+      amountPaid && Number(amountPaid) > 0
+        ? [
+            ...payments,
+            {
+              id: Date.now(),
+              amount: Number(amountPaid),
+              date: new Date().toLocaleString(),
+            },
+          ]
+        : payments;
 
-    const cleanItems = items.map((item) => ({
-      name: item.name,
-      qty: Number(item.qty),
-      price: Number(item.price),
-    }));
-
-    const newInvoice = {
-      id: Date.now(),
+    const invoiceData = {
+      id: editingId || Date.now(),
       customer,
       description,
-      items: cleanItems,
-      subtotal: Number(subtotal),
-      tax: Number(tax),
-      total: Number(total),
-      date: new Date().toLocaleDateString(),
-      status: "pending",
+      items,
+      subtotal,
+      tax: Number(tax || 0),
+      total,
+      payments: newPayments,
+      status:
+        total -
+          newPayments.reduce(
+            (s, p) => s + Number(p.amount || 0),
+            0
+          ) <=
+        0
+          ? "paid"
+          : "pending",
+      date: editingId
+        ? invoices.find((i) => i.id === editingId)?.date
+        : new Date().toLocaleString(),
     };
 
-    const updated = [newInvoice, ...invoices];
-    setInvoices(updated);
+    const updated = editingId
+      ? invoices.map((inv) =>
+          inv.id === editingId ? invoiceData : inv
+        )
+      : [invoiceData, ...invoices];
 
     localStorage.setItem(storageKey, JSON.stringify(updated));
+    setInvoices(updated);
+    resetForm();
+  };
 
-    // notify history page
-    window.dispatchEvent(new Event("storage"));
-
-    
+  const resetForm = () => {
     setCustomer("");
     setDescription("");
-    setItems([{ name: "", qty: 1, price: 0 }]);
-    setTax(0);
+    setItems([{ name: "", qty: "", price: "" }]);
+    setTax("");
+    setAmountPaid("");
+    setPayments([]);
+    setEditingId(null);
   };
 
-  const handleViewInvoice = (id) => {
-    setViewInvoiceId(viewInvoiceId === id ? null : id);
+  const editInvoice = (inv) => {
+    setEditingId(inv.id);
+    setCustomer(inv.customer);
+    setDescription(inv.description || "");
+    setItems(inv.items || []);
+    setTax(inv.tax || "");
+    setPayments(inv.payments || []);
+    window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  const handleShareInvoice = (inv) => {
-    const text = `Invoice
-Customer: ${inv.customer}
-Total: ₦${inv.total.toFixed(2)}
-Status: ${inv.status.toUpperCase()}
-Date: ${inv.date}`;
-
-    if (navigator.share) {
-      navigator.share({ title: "Invoice", text });
-    } else {
-      navigator.clipboard.writeText(text);
-      alert("Invoice copied to clipboard");
-    }
+  const deleteInvoice = (id) => {
+    if (!confirm("Delete this invoice?")) return;
+    const updated = invoices.filter((i) => i.id !== id);
+    setInvoices(updated);
+    localStorage.setItem(storageKey, JSON.stringify(updated));
   };
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 md:p-8">
-      {/* create invoice */}
-      <div className="max-w-xl mx-auto bg-white p-4 md:p-6 rounded-lg shadow-md mb-6">
-        <h1 className="text-2xl font-semibold mb-4 text-sky-600">
-          New Invoice
+    <div className="min-h-screen bg-gray-50 p-4">
+      {/* create/update */}
+      <div className="max-w-xl mx-auto bg-white p-4 rounded shadow">
+        <h1 className="text-xl font-semibold text-sky-600 mb-4">
+          {editingId ? "Update Invoice" : "New Invoice"}
         </h1>
 
         <input
-          type="text"
-          placeholder="Customer Name"
-          className="w-full mb-3 p-2 border rounded-md"
+          placeholder="Customer name"
+          className="w-full p-2 border rounded mb-2"
           value={customer}
           onChange={(e) => setCustomer(e.target.value)}
         />
 
         <input
-          type="text"
           placeholder="Description"
-          className="w-full mb-3 p-2 border rounded-md"
+          className="w-full p-2 border rounded mb-4"
           value={description}
           onChange={(e) => setDescription(e.target.value)}
         />
 
-        {/* item */}
-        <div className="mb-4">
-          {items.map((item, index) => (
-            <div
-              key={index}
-              className="flex flex-col sm:flex-row gap-2 items-center mb-2"
-            >
-              <input
-                type="text"
-                placeholder="Item name"
-                className="flex-1 p-2 border rounded-md"
-                value={item.name}
-                onChange={(e) =>
-                  handleItemChange(index, "name", e.target.value)
-                }
-              />
-              <input
-                type="number"
-                placeholder="Qty"
-                className="w-full sm:w-20 p-2 border rounded-md"
-                value={item.qty}
-                min={1}
-                onChange={(e) =>
-                  handleItemChange(index, "qty", e.target.value)
-                }
-              />
-              <input
-                type="number"
-                placeholder="Price"
-                className="w-full sm:w-24 p-2 border rounded-md"
-                value={item.price}
-                min={0}
-                onChange={(e) =>
-                  handleItemChange(index, "price", e.target.value)
-                }
-              />
-              <button
-                onClick={() => removeItem(index)}
-                className="text-red-500"
-              >
-                <FaTrashAlt />
-              </button>
-            </div>
-          ))}
-
-          <button
-            onClick={addItem}
-            className="w-full p-2 border-2 border-dashed border-sky-400 rounded-md text-sky-600"
+        {items.map((item, i) => (
+          <div
+            key={i}
+            className="grid grid-cols-1 sm:grid-cols-4 gap-2 mb-2"
           >
-            + Add Another Item
-          </button>
-        </div>
-
-        {/* total */}
-        <div className="mb-4 p-4 border rounded-md bg-gray-50">
-          <div className="flex justify-between mb-1">
-            <span>Subtotal</span>
-            <span>₦{subtotal.toFixed(2)}</span>
-          </div>
-          <div className="flex justify-between mb-1">
-            <span>Tax</span>
             <input
-              type="number"
-              className="w-20 p-1 border rounded-md"
-              value={tax}
-              min={0}
-              onChange={(e) => setTax(Number(e.target.value))}
+              placeholder="Item"
+              className="p-2 border rounded"
+              value={item.name}
+              onChange={(e) =>
+                handleItemChange(i, "name", e.target.value)
+              }
             />
+            <input
+              placeholder="Quantity"
+              className="p-2 border rounded"
+              value={item.qty}
+              onChange={(e) =>
+                handleItemChange(i, "qty", e.target.value)
+              }
+            />
+            <input
+              placeholder="Amount"
+              className="p-2 border rounded"
+              value={item.price}
+              onChange={(e) =>
+                handleItemChange(i, "price", e.target.value)
+              }
+            />
+            <button
+              onClick={() => removeItem(i)}
+              className="text-red-500 flex justify-center items-center"
+            >
+              <FaTrashAlt />
+            </button>
           </div>
-          <div className="flex justify-between font-bold text-sky-600">
-            <span>Total</span>
-            <span>₦{total.toFixed(2)}</span>
+        ))}
+
+        <button
+          onClick={addItem}
+          className="w-full border-dashed border p-2 text-sky-600 mb-4"
+        >
+          + Add Item
+        </button>
+
+        <input
+          placeholder="Tax"
+          className="w-full p-2 border rounded mb-2"
+          value={tax}
+          onChange={(e) => setTax(e.target.value)}
+        />
+
+        {payments.length > 0 && (
+          <div className="bg-gray-100 p-3 rounded mb-3">
+            <div className="font-semibold mb-2">Paid Before</div>
+            {payments.map((p) => (
+              <div
+                key={p.id}
+                className="flex justify-between text-sm mb-1"
+              >
+                <span>
+                  ₦{Number(p.amount).toLocaleString()} – {p.date}
+                </span>
+                <button
+                  onClick={() => removePayment(p.id)}
+                  className="text-red-500"
+                >
+                  <FaTrashAlt />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <input
+          placeholder="Add new payment"
+          className="w-full p-2 border rounded mb-3"
+          value={amountPaid}
+          onChange={(e) => setAmountPaid(e.target.value)}
+        />
+
+        <div className="bg-gray-100 p-3 rounded text-sm space-y-1">
+          <div>Subtotal: ₦{subtotal.toLocaleString()}</div>
+          <div>Total: ₦{total.toLocaleString()}</div>
+          <div>Paid Before: ₦{totalPaid.toLocaleString()}</div>
+          <div className="font-bold">
+            Balance: ₦{balance.toLocaleString()}
           </div>
         </div>
 
         <button
-          onClick={handleSaveInvoice}
-          className="w-full bg-sky-600 text-white p-3 rounded-md"
+          onClick={saveInvoice}
+          className="w-full mt-4 bg-sky-600 text-white py-2 rounded"
         >
-          Save Invoice
+          {editingId ? "Update Invoice" : "Save Invoice"}
         </button>
       </div>
 
-      {/*recent invoice */}
-      <div className="max-w-xl mx-auto">
-        <h2 className="text-xl font-semibold mb-3 text-sky-600">
-          Recent Invoices
-        </h2>
+      {/* recent invoices */}
+      <div className="max-w-xl mx-auto mt-6">
+        <h2 className="font-semibold mb-3">Recent Invoices</h2>
 
-        {invoices.length === 0 && (
-          <p className="text-gray-500">No invoices yet.</p>
-        )}
+        {invoices.slice(0, 5).map((inv) => {
+          const paidBefore = (inv.payments || []).reduce(
+            (s, p) => s + Number(p.amount || 0),
+            0
+          );
+          const balanceLeft =
+            Number(inv.total || 0) - paidBefore;
 
-        {invoices.map((inv) => (
-          <div key={inv.id} className="bg-white p-4 mb-3 rounded-md shadow-md">
-            <div className="flex justify-between items-center">
-              <div>
-                <div className="font-semibold">{inv.customer}</div>
-                <div className="text-gray-500 text-sm">{inv.date}</div>
-              </div>
+          return (
+            <div
+              key={inv.id}
+              className="bg-white p-3 mb-2 rounded shadow"
+            >
+              <div className="flex justify-between">
+                <div>
+                  <div className="font-semibold">{inv.customer}</div>
+                  <div className="text-sm text-gray-500">
+                    {inv.date}
+                  </div>
+                </div>
 
-              <div className="flex gap-2 items-center">
-                <button
-                  onClick={() => handleShareInvoice(inv)}
-                  className="text-sky-600"
-                >
-                  <FaShareAlt />
-                </button>
-
-                <button
-                  onClick={() => handleViewInvoice(inv.id)}
-                  className="text-sky-600"
-                >
-                  {viewInvoiceId === inv.id ? "Hide" : "View"}
-                </button>
-              </div>
-            </div>
-
-            {viewInvoiceId === inv.id && (
-              <div className="mt-3 border-t pt-3 space-y-2">
-                <table className="w-full text-left">
-                  <thead>
-                    <tr>
-                      <th>Item</th>
-                      <th>Qty</th>
-                      <th>Price</th>
-                      <th>Total</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {inv.items.map((item, idx) => (
-                      <tr key={idx}>
-                        <td>{item.name}</td>
-                        <td>{item.qty}</td>
-                        <td>₦{item.price.toFixed(2)}</td>
-                        <td>
-                          ₦{(item.qty * item.price).toFixed(2)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-
-                <div className="flex justify-between font-bold text-sky-600">
-                  <span>Total:</span>
-                  <span>₦{inv.total.toFixed(2)}</span>
+                <div className="flex gap-3 text-sm">
+                  <button
+                    onClick={() =>
+                      setViewId(viewId === inv.id ? null : inv.id)
+                    }
+                    className="text-sky-600"
+                  >
+                    {viewId === inv.id ? "Hide" : "View"}
+                  </button>
+                  <button
+                    onClick={() => editInvoice(inv)}
+                    className="text-green-600"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    onClick={() => deleteInvoice(inv.id)}
+                    className="text-red-500"
+                  >
+                    Delete
+                  </button>
                 </div>
               </div>
-            )}
-          </div>
-        ))}
+
+              {viewId === inv.id && (
+                <div className="mt-3 border-t pt-3 text-sm space-y-2">
+                  <table className="w-full">
+                    <thead>
+                      <tr>
+                        <th>Item</th>
+                        <th>Qty</th>
+                        <th>Price</th>
+                        <th>Total</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {inv.items.map((it, i) => (
+                        <tr key={i}>
+                          <td>{it.name}</td>
+                          <td>{it.qty}</td>
+                          <td>
+                            ₦{Number(it.price).toLocaleString()}
+                          </td>
+                          <td>
+                            ₦
+                            {(
+                              Number(it.qty) *
+                              Number(it.price)
+                            ).toLocaleString()}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+
+                  <div className="bg-gray-100 p-2 rounded">
+                    <div>Total: ₦{inv.total.toLocaleString()}</div>
+                    <div>
+                      Paid: ₦{paidBefore.toLocaleString()}
+                    </div>
+                    <div className="font-bold text-red-600">
+                      Balance: ₦{balanceLeft.toLocaleString()}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })}
       </div>
 
       <Footer />
     </div>
   );
 }
+
 
